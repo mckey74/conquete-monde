@@ -63,6 +63,39 @@ svg{width:100%;height:100%;display:block;touch-action:none;cursor:grab}
   vector-effect:non-scaling-stroke;pointer-events:none}
 .flash path{animation:hitflash .5s}
 @keyframes hitflash{0%,100%{filter:none}50%{filter:brightness(2.2) saturate(.3)}}
+.terr path{transition:fill .45s ease, filter .2s}
+@keyframes shakeS{0%,100%{transform:none}25%{transform:translate(-5px,3px)}50%{transform:translate(4px,-3px)}75%{transform:translate(-3px,2px)}}
+@keyframes shakeB{0%,100%{transform:none}15%{transform:translate(-9px,5px)}35%{transform:translate(8px,-6px)}55%{transform:translate(-6px,4px)}75%{transform:translate(4px,-3px)}}
+#mapwrap.shake svg{animation:shakeS .3s}
+#mapwrap.shakebig svg{animation:shakeB .5s}
+.fxfloat{
+  font-family:'Barlow Condensed';font-weight:800;pointer-events:none;
+  paint-order:stroke;stroke:rgba(4,10,18,.85);stroke-width:3px;
+}
+.atkarrow{
+  stroke-width:2.5;stroke-dasharray:7 5;fill:none;pointer-events:none;
+  vector-effect:non-scaling-stroke;opacity:.8;
+  animation:dashmove .5s linear infinite;
+  filter:drop-shadow(0 0 4px rgba(255,255,255,.4));
+}
+@keyframes dashmove{to{stroke-dashoffset:-12}}
+#turnbanner{
+  position:absolute;left:0;right:0;top:36%;text-align:center;pointer-events:none;z-index:18;
+  font-family:'Barlow Condensed';font-weight:800;font-size:46px;letter-spacing:.18em;
+  text-transform:uppercase;opacity:0;
+  text-shadow:0 2px 22px rgba(0,0,0,.85), 0 0 40px rgba(0,0,0,.5);
+}
+#turnbanner.show{animation:bannerIn 1.7s ease forwards}
+@keyframes bannerIn{
+  0%{opacity:0;transform:translateX(-46px) scale(.92)}
+  14%{opacity:1;transform:none}
+  78%{opacity:1}
+  100%{opacity:0;transform:translateX(34px)}
+}
+@media (prefers-reduced-motion: reduce){
+  #mapwrap.shake svg,#mapwrap.shakebig svg,#turnbanner.show{animation:none}
+  #turnbanner.show{opacity:1}
+}
 #log{
   position:absolute;top:8px;left:10px;right:10px;pointer-events:none;z-index:15;
   display:flex;flex-direction:column;gap:4px;align-items:flex-start;
@@ -221,6 +254,7 @@ input[type=range]::-moz-range-thumb{width:24px;height:24px;border-radius:50%;
   </div>
   <div id="mapwrap">
     <div id="log"></div>
+    <div id="turnbanner"></div>
     <svg id="map" viewBox="0 0 1000 435" preserveAspectRatio="xMidYMid meet"></svg>
     <div id="zoomctl">
       <button class="ghost" id="zin">+</button>
@@ -409,6 +443,17 @@ function netState(){
 function setState(s){
   if(DUEL_LOADING){PENDING=s;return;}
   S.countries=s.countries||S.countries;
+  // effets de conquête côté invités : détecter les changements de propriétaire
+  if(STARTED&&S.owner&&s.phase!=="pick"){
+    let played=false;
+    for(const t of T){
+      const old=S.owner[t.id];
+      if(old!==undefined&&s.owner[t.id]!==undefined&&s.owner[t.id]!==old&&s.owner[t.id]>=0){
+        burst(t.bx,t.by,(PLAYERS[s.owner[t.id]]||NEUTRALP).hex,20,true);
+        if(!played){SND.conquer();shake(false);played=true;}
+      }
+    }
+  }
   S.owner=s.owner;S.armies=s.armies;S.current=s.current;S.phase=s.phase;
   S.toPlace=s.toPlace;S.fortDone=s.fortDone;S.homes=s.homes;S.dead=s.dead;
   S.over=s.over;S.battle=s.battle;S.diff=s.diff;
@@ -495,17 +540,54 @@ function noise(dur,{gain=.2,when=0,freq=1800,q=1.2}={}){
   src.connect(f).connect(g).connect(c.destination);
   src.start(t0);
 }
+function boom(dur,{gain=.3,when=0,freq=200}={}){
+  // coup de canon : souffle grave filtré + impact sinus descendant
+  noise(dur,{gain:gain,when,freq,q:0.6});
+  tone(70,dur*1.4,{type:"sine",gain:gain*0.9,when,slide:32});
+}
 const SND={
-  place(){tone(720,.06,{type:"square",gain:.06});},
+  place(){tone(660,.05,{type:"square",gain:.05});tone(140,.09,{type:"sine",gain:.12,when:.01,slide:90});},
   dice(){
     for(let i=0;i<7;i++)noise(.035,{gain:.13,when:i*.07+Math.random()*.03,freq:2400+Math.random()*1800,q:2});
     noise(.09,{gain:.2,when:.52,freq:900,q:1});
   },
-  hit(){noise(.09,{gain:.24,freq:420,q:.8});tone(95,.16,{type:"sine",gain:.22,slide:55});},
-  conquer(){[523,659,784].forEach((f,i)=>tone(f,.14,{gain:.14,when:i*.09}));},
-  elim(){tone(320,.35,{type:"sawtooth",gain:.12,slide:110});},
-  win(){[523,659,784,1046].forEach((f,i)=>tone(f,.22,{gain:.16,when:i*.16}));tone(1046,.5,{gain:.12,when:.68});},
-  lose(){[392,330,262].forEach((f,i)=>tone(f,.3,{type:"sine",gain:.15,when:i*.24}));},
+  battleStart(){
+    // tambours de guerre
+    tone(95,.22,{type:"sine",gain:.3,slide:60});
+    tone(95,.22,{type:"sine",gain:.28,when:.26,slide:60});
+    noise(.1,{gain:.16,when:.13,freq:3200,q:1});
+    noise(.14,{gain:.2,when:.52,freq:2800,q:1});
+    tone(78,.3,{type:"sine",gain:.32,when:.52,slide:50});
+  },
+  hit(){
+    boom(.16,{gain:.3,freq:260});
+    noise(.05,{gain:.2,when:.02,freq:1500,q:1.5});
+  },
+  conquer(){
+    [392,523,659,784].forEach((f,i)=>tone(f,.16,{type:"triangle",gain:.15,when:i*.08}));
+    noise(.35,{gain:.08,when:.3,freq:6000,q:0.7});
+    tone(784,.4,{type:"triangle",gain:.1,when:.34});
+  },
+  turn(){
+    tone(262,.14,{type:"sawtooth",gain:.07});
+    tone(330,.14,{type:"sawtooth",gain:.07});
+    tone(392,.26,{type:"sawtooth",gain:.09,when:.14});
+    tone(523,.26,{type:"triangle",gain:.08,when:.14});
+  },
+  elim(){
+    tone(300,.5,{type:"sawtooth",gain:.13,slide:80});
+    boom(.4,{gain:.26,when:.1,freq:160});
+  },
+  win(){
+    const mel=[523,659,784,1046,784,1046,1319];
+    mel.forEach((f,i)=>tone(f,.2,{type:"triangle",gain:.16,when:i*.15}));
+    [523,659,784,1046].forEach(f=>tone(f,.9,{type:"triangle",gain:.07,when:1.1}));
+    noise(.8,{gain:.07,when:1.1,freq:7000,q:0.5});
+  },
+  lose(){
+    [440,392,330,262].forEach((f,i)=>tone(f,.34,{type:"sine",gain:.15,when:i*.26}));
+    boom(.5,{gain:.2,when:1.1,freq:140});
+  },
 };
 
 /* ===== Construction de la carte ===== */
@@ -527,7 +609,7 @@ function buildMap(){
       </g>
     </g>`;
   }
-  svg.innerHTML=sea+terrs;
+  svg.innerHTML=sea+terrs+'<g id="fxlayer"></g>';
   for(const t of T){
     TT[t.id]=document.getElementById("tt_"+t.id);
   }
@@ -570,12 +652,115 @@ function paint(){
     el.classList.toggle("on",el.dataset.p===S.phase&&S.current===ME()&&STARTED);
   });
   syncBattleUI();
+  bannerCheck();
   saveGame();
   if(NET.on&&NET.role==="host"&&LOBBY.started)bcast({t:"state",s:netState()});
 }
 function flash(id){
   const g=$("#g_"+id);
+  if(!g)return;
   g.classList.remove("flash");void g.offsetWidth;g.classList.add("flash");
+}
+
+/* ===== Effets visuels (particules, secousses, bannières) ===== */
+const RMOTION=window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+const FXP=[];
+let fxRunning=false;
+const SVGNS="http://www.w3.org/2000/svg";
+function fxLoop(){
+  if(!FXP.length){fxRunning=false;return;}
+  fxRunning=true;
+  const now=performance.now();
+  for(let i=FXP.length-1;i>=0;i--){
+    const p=FXP[i];
+    const t=(now-p.t0)/p.dur;
+    if(t>=1){p.el.remove();FXP.splice(i,1);continue;}
+    if(p.kind==="dot"){
+      p.x+=p.vx;p.y+=p.vy;p.vy+=p.g;
+      p.el.setAttribute("cx",p.x);p.el.setAttribute("cy",p.y);
+      p.el.setAttribute("opacity",1-t);
+      p.el.setAttribute("r",p.r*(1-t*0.6));
+    }else{
+      p.el.setAttribute("y",p.y-t*26);
+      p.el.setAttribute("opacity",t<0.15?t/0.15:1-((t-0.15)/0.85));
+    }
+  }
+  requestAnimationFrame(fxLoop);
+}
+function fxStart(){if(!fxRunning)requestAnimationFrame(fxLoop);}
+function burst(x,y,color,n,big){
+  if(RMOTION)return;
+  const fx=document.getElementById("fxlayer");
+  if(!fx)return;
+  const now=performance.now();
+  const spd=big?3.2:1.9;
+  for(let i=0;i<n;i++){
+    const el=document.createElementNS(SVGNS,"circle");
+    const a=Math.random()*Math.PI*2;
+    const v=spd*(0.35+Math.random()*0.65);
+    el.setAttribute("cx",x);el.setAttribute("cy",y);
+    el.setAttribute("r",(big?3.2:2.2)*(0.5+Math.random()*0.8));
+    el.setAttribute("fill",Math.random()<0.25?"#ffffff":color);
+    fx.appendChild(el);
+    FXP.push({kind:"dot",el,x,y,vx:Math.cos(a)*v,vy:Math.sin(a)*v-0.4,g:0.05,
+      r:+el.getAttribute("r"),t0:now,dur:big?820:600});
+  }
+  fxStart();
+}
+function floatText(x,y,txt,color,size){
+  const fx=document.getElementById("fxlayer");
+  if(!fx)return;
+  const el=document.createElementNS(SVGNS,"text");
+  el.setAttribute("x",x);el.setAttribute("y",y-8);
+  el.setAttribute("fill",color||"#fff");
+  el.setAttribute("class","fxfloat");
+  el.setAttribute("font-size",size||13);
+  el.setAttribute("text-anchor","middle");
+  el.textContent=txt;
+  fx.appendChild(el);
+  FXP.push({kind:"txt",el,y:y-8,t0:performance.now(),dur:1000});
+  fxStart();
+}
+function shake(big){
+  if(RMOTION)return;
+  const w=$("#mapwrap");
+  w.classList.remove("shake","shakebig");void w.offsetWidth;
+  w.classList.add(big?"shakebig":"shake");
+}
+let FX_prevTurn=-1;
+function banner(txt,color){
+  const b=$("#turnbanner");
+  if(!b)return;
+  b.textContent=txt;
+  b.style.color=color||"#fff";
+  b.classList.remove("show");void b.offsetWidth;
+  b.classList.add("show");
+}
+function bannerCheck(){
+  if(!STARTED||S.over||S.phase==="pick")return;
+  if(FX_prevTurn===S.current)return;
+  FX_prevTurn=S.current;
+  const p=PLAYERS[S.current];
+  if(!p)return;
+  if(S.current===ME()){banner("À vous !",PL(S.current).hex);SND.turn();}
+  else banner("Tour de "+p.name,PL(S.current).hex);
+}
+function drawAtkArrow(from,to){
+  removeAtkArrow();
+  const fx=document.getElementById("fxlayer");
+  const a=TBY[from],b=TBY[to];
+  if(!fx||!a||!b)return;
+  const el=document.createElementNS(SVGNS,"line");
+  el.setAttribute("id","atkarrow");
+  el.setAttribute("x1",a.bx);el.setAttribute("y1",a.by);
+  el.setAttribute("x2",b.bx);el.setAttribute("y2",b.by);
+  el.setAttribute("class","atkarrow");
+  el.setAttribute("stroke",PL(S.owner[from]).hex);
+  fx.appendChild(el);
+}
+function removeAtkArrow(){
+  const el=document.getElementById("atkarrow");
+  if(el)el.remove();
 }
 function anyPanelOpen(){
   return ["battlebox","movebox","endpanel","setuppanel","lobbypanel"]
@@ -602,9 +787,12 @@ function syncBattleUI(){
       $("#movebox").style.display="none";
       $("#endpanel").style.display="none";
       $("#overlay").classList.add("show");
+      SND.battleStart();
+      drawAtkArrow(from,to);
     }
   }else if(bb.style.display!=="none"){
     bb.style.display="none";
+    removeAtkArrow();
     if(!anyPanelOpen())$("#overlay").classList.remove("show");
   }
 }
@@ -873,23 +1061,34 @@ function loadDuel(list){
   });
 }
 function buildDuelBoard(list,datas){
-  // groupes de pays réellement voisins -> positions réelles ; groupes distants -> côte à côte
-  const n=list.length;
-  const parent=[...Array(n).keys()];
-  const find=i=>parent[i]===i?i:(parent[i]=find(parent[i]));
-  for(let i=0;i<n;i++)for(let j=i+1;j<n;j++){
-    const ci=A3C[list[i]],cj=A3C[list[j]];
-    if(ci&&cj&&WORLD.adj[ci]&&WORLD.adj[ci].includes(cj))parent[find(i)]=find(j);
-  }
-  const cl={};
-  for(let i=0;i<n;i++){const r=find(i);(cl[r]=cl[r]||[]).push(i);}
-  const groups=Object.values(cl);
-  const gOfPlayer={};groups.forEach((g,gi)=>g.forEach(pi=>gOfPlayer[pi]=gi));
   // projection équirectangulaire locale
   let latSum=0,latN=0;
   for(const d of datas)for(const r of d.regions){latSum+=r.by;latN++;}
   const kx=Math.cos(latSum/Math.max(1,latN)*Math.PI/180);
   const P=(lon,lat)=>[lon*kx,-lat];
+  // aire (bbox) de chaque pays pour éviter d'écraser un petit voisin d'un géant
+  const pArea=datas.map(d=>{
+    let x1=1e9,y1=1e9,x2=-1e9,y2=-1e9;
+    for(const r of d.regions)for(const ring of r.pts)for(const pt of ring){
+      const [x,y]=P(pt[0],pt[1]);
+      if(x<x1)x1=x;if(x>x2)x2=x;if(y<y1)y1=y;if(y>y2)y2=y;
+    }
+    return Math.max(1e-6,(x2-x1)*(y2-y1));
+  });
+  // groupes : pays réellement voisins ET de tailles comparables -> positions
+  // réelles partagées ; sinon chacun est agrandi de son côté, relié par un pont
+  const n=list.length;
+  const parent=[...Array(n).keys()];
+  const find=i=>parent[i]===i?i:(parent[i]=find(parent[i]));
+  for(let i=0;i<n;i++)for(let j=i+1;j<n;j++){
+    const ci=A3C[list[i]],cj=A3C[list[j]];
+    const sizeOK=Math.max(pArea[i],pArea[j])/Math.min(pArea[i],pArea[j])<=6;
+    if(ci&&cj&&WORLD.adj[ci]&&WORLD.adj[ci].includes(cj)&&sizeOK)parent[find(i)]=find(j);
+  }
+  const cl={};
+  for(let i=0;i<n;i++){const r=find(i);(cl[r]=cl[r]||[]).push(i);}
+  const groups=Object.values(cl);
+  const gOfPlayer={};groups.forEach((g,gi)=>g.forEach(pi=>gOfPlayer[pi]=gi));
   const gBox=groups.map(g=>{
     const m={x1:1e9,y1:1e9,x2:-1e9,y2:-1e9};
     for(const pi of g)for(const r of datas[pi].regions)
@@ -901,21 +1100,32 @@ function buildDuelBoard(list,datas){
     return m;
   });
   const widths=gBox.map(b=>b.x2-b.x1),heights=gBox.map(b=>b.y2-b.y1);
-  const gap=Math.max(...widths)*0.12+0.1;
-  const totW=widths.reduce((a,b)=>a+b,0)+gap*(groups.length-1);
-  const maxH=Math.max(...heights);
-  const K=Math.min(1000/totW,620/maxH);
-  BW=totW*K+40;BH=maxH*K+70;
-  let ox=20;
-  const gOff=gBox.map((b,gi)=>{
-    const o={dx:ox-b.x1*K,dy:35+((maxH-heights[gi])/2)*K-b.y1*K};
-    ox+=widths[gi]*K+gap*K;
-    return o;
+  // chaque groupe de pays est agrandi à une taille confortable (lisibilité
+  // avant échelle relative) : cellule proportionnelle au nombre de régions
+  const weights=groups.map((g,gi)=>{
+    const nreg=g.reduce((s,pi)=>s+datas[pi].regions.length,0);
+    const aspect=Math.max(0.5,Math.min(4,widths[gi]/Math.max(0.01,heights[gi])));
+    return Math.sqrt(nreg)*Math.sqrt(aspect);
   });
+  const totWeight=weights.reduce((a,b)=>a+b,0);
+  const AV_W=1600,AV_H=960,GAP=60,M=50;
+  const cellsW=weights.map(w=>(AV_W-GAP*(groups.length-1))*w/totWeight);
+  const gK=groups.map((g,gi)=>Math.min(cellsW[gi]/widths[gi],AV_H/heights[gi]));
+  const gOff=[];
+  let cursor=M;
+  for(let gi=0;gi<groups.length;gi++){
+    const K=gK[gi],w=widths[gi]*K,h=heights[gi]*K;
+    gOff.push({
+      dx:cursor+(cellsW[gi]-w)/2-gBox[gi].x1*K,
+      dy:M+(AV_H-h)/2-gBox[gi].y1*K
+    });
+    cursor+=cellsW[gi]+GAP;
+  }
+  BW=AV_W+2*M;BH=AV_H+2*M;
   const tf=(pi,lon,lat)=>{
     const [x,y]=P(lon,lat);
-    const o=gOff[gOfPlayer[pi]];
-    return [x*K+o.dx,y*K+o.dy];
+    const gi=gOfPlayer[pi];
+    return [x*gK[gi]+gOff[gi].dx,y*gK[gi]+gOff[gi].dy];
   };
   const zpal=["#c9a04a","#3f7dbb","#4e8f5a","#b0793f","#7d5fb0","#a8695e"];
   const newT=[],newAdj={},newZones={};
@@ -936,12 +1146,14 @@ function buildDuelBoard(list,datas){
     for(const [rid,ns] of Object.entries(d.adj))
       newAdj[a3+"_"+rid]=ns.map(x=>a3+"_"+x);
   });
-  // frontières réelles entre pays sélectionnés
+  // frontières réelles entre pays sélectionnés (seulement s'ils sont dessinés ensemble)
   const selSet=new Set(list);
   list.forEach((a3,pi)=>{
     for(const [rid,lst] of Object.entries(datas[pi].ext||{})){
       for(const [na3,nrid] of lst){
         if(!selSet.has(na3))continue;
+        const pj=list.indexOf(na3);
+        if(pj<0||gOfPlayer[pj]!==gOfPlayer[pi])continue;
         const a=a3+"_"+rid,b=na3+"_"+nrid;
         if(newAdj[a]&&newAdj[b]&&!newAdj[a].includes(b)){
           newAdj[a].push(b);newAdj[b].push(a);
@@ -1151,6 +1363,7 @@ function applyAction(pid,a){
       if(S.phase!=="renfort"||S.current!==pid)return;
       if(S.owner[a.id]!==pid||S.toPlace<=0)return;
       S.armies[a.id]++;S.toPlace--;flash(a.id);SND.place();
+      if(TBY[a.id])floatText(TBY[a.id].bx,TBY[a.id].by,"+1",PL(pid).hex,12);
       if(S.toPlace===0){S.phase="attaque";log("Renforts placés — phase d'<b>attaque</b>.");}
       updateUI();
       return;
@@ -1303,9 +1516,21 @@ function showDice(res){
   res.ad.forEach((v,i)=>{const d=makeDie(ah);$("#adice").appendChild(d);rollDieEl(d,v,i*70);});
   res.dd.forEach((v,i)=>{const d=makeDie(dh);$("#ddice").appendChild(d);rollDieEl(d,v,i*70);});
   SND.dice();
+  const b=S.battle;
   setTimeout(()=>{
     $("#lossline").textContent=`Attaquant −${res.la} · Défenseur −${res.ld}`;
-    if(res.la+res.ld>0)SND.hit();
+    if(res.la+res.ld>0){
+      SND.hit();
+      shake(false);
+      if(b&&TBY[b.from]&&res.la>0){
+        floatText(TBY[b.from].bx,TBY[b.from].by,"−"+res.la,"#ff8080",14);
+        burst(TBY[b.from].bx,TBY[b.from].by,PL(S.owner[b.from]).hex,8,false);
+      }
+      if(b&&TBY[b.to]&&res.ld>0){
+        floatText(TBY[b.to].bx,TBY[b.to].by,"−"+res.ld,"#ff8080",14);
+        burst(TBY[b.to].bx,TBY[b.to].by,PL(S.owner[b.to]).hex,8,false);
+      }
+    }
   },700);
   bcast({t:"dice",res});
 }
@@ -1345,6 +1570,7 @@ function conquer(from,to){
   closeBattle();
   log(`${NET.on?cq.name+" conquiert":"Conquête :"} <b>${tname(to)}</b> !`);
   SND.conquer();
+  if(TBY[to]){burst(TBY[to].bx,TBY[to].by,cq.hex,26,true);shake(true);}
   paint();
   checkEnd();
   if(!S.over&&S.current===ME())updateUI();
